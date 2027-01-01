@@ -12,7 +12,7 @@ Repoman is a CLI tool designed for instructors to manage student repositories. I
 - **Workspace-Based Workflow**: Link any directory to a specific Course/Assignment using `repoman init`.
 - **Combined Dashboard**: A unified `status` view showing server-side repo lists alongside local Git status (branch, modified files, ahead/behind).
 - **Concurrent Syncing**: Concurrently clones or pulls multiple repositories.
-- **Self-Update**: Automatically checks for and installs the latest version from GitHub Releases.
+- **Self-Update**: Install the latest version from GitHub Releases using `repoman update`.
 
 ## Installation
 
@@ -29,13 +29,15 @@ curl -sSL https://raw.githubusercontent.com/liffiton/repoman/main/install.sh | b
 
 ```bash
 ~ $ repoman auth
+Repoman: Configure Authentication
+
 Your API key can be found in the Settings page of the Class Repo Manager web application.
-Enter API Key: my-api-key
-Enter Base URL (default, if nothing entered: [https://crm.unsatisfiable.net]): 
+Enter API Key: **********
+Enter Base URL: https://crm.unsatisfiable.net
 
 Authentication configured successfully!
 API Key: Saved securely in the system keyring.
-Base URL: https://crm.unsatisfiable.net (using default, no config file created)
+Base URL: https://crm.unsatisfiable.net (saved in /home/user/.config/repoman/config.json)
 ```
 
 ### 2. Initialize a Workspace Directory
@@ -47,9 +49,13 @@ Follow the interactive prompts to select a Course and Assignment.
 ~ $ cd cs101/lab1/
 
 ~/cs101/lab1 $ repoman init
-? Select a course: CS101
-? Select an assignment: Lab 1
-Workspace initialized for CS101 - Lab 1
+Repoman: Initialize Current Directory
+
+Select a course:
+  ❯ CS101
+Select an assignment:
+  ❯ Lab 1
+Current directory initialized for CS101 - Lab 1
 ```
 
 ### 3. Sync Repositories
@@ -57,8 +63,9 @@ Clone or update all student repositories for the current workspace/assignment.
 
 ```bash
 ~/cs101/lab1 $ repoman sync
-Syncing 8 repositories for Lab 1...
- 100% |█████████████████████████████████████████████████████████████████| (8/8, 6 it/s)        
+Repoman: Syncing repositories for CS101 - Lab 1
+
+ 8/8 █████████████████████████████████████████████████████████████████ 100% · 0s
 
 Sync complete. 8 repositories synced successfully.
 ```
@@ -67,19 +74,20 @@ Sync complete. 8 repositories synced successfully.
 
 ```bash
 ~/cs101/lab1 $ repoman status
-Status for CS101 - Lab 1
+Repoman: Status for CS101 - Lab 1
 
-Checking status 100% |█████████████████████████████████████████████████| (8/8, 11 it/s)        
+Checking status 8/8 ██████████████████████████████████████████████████ 100% · 0s
 
-STUDENT/REPO       BRANCH   LAST COMMIT       LOCAL STATUS   SYNC STATE
-Amara              main     today      14:30  Clean          Synced
-Dmitri             main     yesterday  09:15  Clean          Synced
-Kenji              main     2026-01-14 16:45  Clean          Synced
-Lucia              main     2026-01-12 11:20  Clean          Synced
-Priya              main     today      10:05  Clean          Synced
-Rafael             main     yesterday  22:10  Clean          Synced
-Soren              main     yesterday  13:55  Clean          Synced
-Yasmin             main     today      08:42  Clean          Synced
+STUDENT/REPO │ BRANCH │ COMMITS │ LAST COMMIT      │ LOCAL STATUS     │ SYNC STATE
+───────────────────────────────────────────────────────────────────────────────────
+Amara        │ main   │      51 │ today      22:17 │ Clean            │ Synced
+Dmitri       │ main   │      50 │ today      21:45 │ 1 files modified │ Synced
+Kenji        │ main   │      42 │ 2026-06-20 00:12 │ Clean            │ Behind (-3)
+Lucia        │ main   │      31 │ 2026-04-12 01:02 │ Clean            │ Synced
+Priya        │ main   │      48 │ today      21:17 │ Clean            │ Synced
+Rafael       │ main   │      21 │ 2026-01-16 01:03 │ Clean            │ Synced
+Soren        │ main   │      43 │ 2026-08-02 17:20 │ Clean            │ Synced
+Yasmin       │ main   │      46 │ 2026-11-22 14:59 │ Clean            │ Synced
 ```
 
 By default the table is sorted alphabetically by repository name. Pass `--sort=date` to sort by each repository's latest commit time instead, oldest first:
