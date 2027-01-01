@@ -9,7 +9,6 @@ import (
 	"runtime"
 
 	"github.com/minio/selfupdate"
-	"github.com/pterm/pterm"
 
 	"github.com/liffiton/repoman/internal/ui"
 )
@@ -93,19 +92,8 @@ func doUpdate(url string) error {
 		return fmt.Errorf("unexpected status code downloading update: %d", resp.StatusCode)
 	}
 
-	bar, _ := ui.Progressbar.
-		WithTotal(int(resp.ContentLength)).
-		WithTitle("Downloading update").
-		Start()
+	progress := ui.StartProgress(int(resp.ContentLength), "Downloading update")
+	defer progress.Done()
 
-	return selfupdate.Apply(io.TeeReader(resp.Body, &progressWriter{bar}), selfupdate.Options{})
-}
-
-type progressWriter struct {
-	bar *pterm.ProgressbarPrinter
-}
-
-func (pw *progressWriter) Write(p []byte) (n int, err error) {
-	pw.bar.Add(len(p))
-	return len(p), nil
+	return selfupdate.Apply(io.TeeReader(resp.Body, progress), selfupdate.Options{})
 }

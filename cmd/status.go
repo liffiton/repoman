@@ -52,15 +52,14 @@ var statusCmd = &cobra.Command{
 		}
 		pterm.Println()
 
-		bar, _ := ui.Progressbar.WithTotal(len(ctx.Repos)).WithTitle("Checking status").Start()
+		progress := ui.StartProgress(len(ctx.Repos), "Checking status")
 
 		repoStatuses := mapConcurrent(statusConcurrency, ctx.Repos, func(r api.Repo) git.RepoStatus {
 			return git.GetRepoStatus(r.Name, r.Name, !noFetch)
-		}, func() { bar.Increment() })
+		}, func() { progress.Add(1) })
+		progress.Done()
 
 		sortRepoStatuses(repoStatuses, statusSort)
-
-		fmt.Println() // New line after progress bar
 
 		maxCommits := 0
 		for _, s := range repoStatuses {

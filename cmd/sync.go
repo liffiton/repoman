@@ -40,14 +40,13 @@ var syncCmd = &cobra.Command{
 			return nil
 		}
 
-		bar, _ := ui.Progressbar.WithTotal(len(ctx.Repos)).Start()
+		progress := ui.StartProgress(len(ctx.Repos), "")
 
 		// Clone into the workspace root (the current directory) using the repo name.
 		errs := mapConcurrent(syncConcurrency, ctx.Repos, func(r api.Repo) error {
 			return git.Sync(r.URL, r.Name, useHTTP)
-		}, func() { bar.Increment() })
-
-		fmt.Println() // New line after progress bar
+		}, func() { progress.Add(1) })
+		progress.Done()
 
 		failed := 0
 		for i, err := range errs {

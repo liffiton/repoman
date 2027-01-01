@@ -25,7 +25,6 @@ var updateCmd = &cobra.Command{
 		}
 
 		if updated {
-			fmt.Println()
 			ui.Success.Print("Successfully updated ")
 			fmt.Println("to the latest version.")
 		} else {
