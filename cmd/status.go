@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/liffiton/repoman/internal/api"
@@ -71,40 +70,17 @@ var statusCmd = &cobra.Command{
 		results := make([][]string, len(repoStatuses)+1)
 		results[0] = []string{"STUDENT/REPO", "BRANCH", "COMMITS", "LAST COMMIT", "LOCAL STATUS", "SYNC STATE"}
 
-		for i, s := range repoStatuses {
-			if s.Error != nil {
-				results[i+1] = []string{
-					s.Name,
-					"ERROR",
-					dimPlaceholder(7),
-					dimPlaceholder(),
-					pterm.Red(s.Error.Error()),
-					dimPlaceholder(),
-				}
-				continue
-			}
-
-			commits := formatCommitCount(s.CommitCount, maxCommits)
-			if s.Status == git.StatusMissing {
-				commits = dimPlaceholder(7)
-			}
-
-			branch := s.Branch
-			if branch == "" {
-				branch = dimPlaceholder()
-			}
-
-			results[i+1] = []string{
-				s.Name,
-				branch,
-				commits,
-				formatCommitTime(s.LastCommit),
-				colorStatus(s.Status),
-				colorSyncState(s.SyncState),
-			}
+		for i := range repoStatuses {
+			results[i+1] = statusRow(&repoStatuses[i], maxCommits)
 		}
 
 		_ = pterm.DefaultTable.WithHasHeader().WithData(results).Render()
+
+		for _, s := range repoStatuses {
+			if s.FetchErr != nil && s.Error == nil { // other errors are in the table
+				ui.Warning.Printf("Could not fetch %s: %v\n", s.Name, s.FetchErr)
+			}
+		}
 
 		return nil
 	},
@@ -134,7 +110,7 @@ func sortRepoStatuses(statuses []git.RepoStatus, sortBy string) {
 }
 
 func isBadStatus(status *git.RepoStatus) bool {
-	return status.Status == git.StatusMissing || status.Error != nil
+	return status.Missing || status.Error != nil
 }
 
 func dimPlaceholder(width ...int) string {
@@ -145,34 +121,58 @@ func dimPlaceholder(width ...int) string {
 	return pterm.NewRGB(105, 105, 105).Sprintf("%s", dash)
 }
 
-func colorStatus(status string) string {
-	if status == git.StatusClean {
-		return pterm.Green(status)
+// statusRow returns the cells of a repository's row in the status table.
+func statusRow(s *git.RepoStatus, maxCommits int) []string {
+	if s.Missing {
+		return []string{s.Name, dimPlaceholder(), dimPlaceholder(7), dimPlaceholder(), pterm.Red("Missing"), dimPlaceholder()}
 	}
-	if status == git.StatusMissing {
-		return pterm.Red(status)
+	if s.Error != nil {
+		return []string{s.Name, "ERROR", dimPlaceholder(7), dimPlaceholder(), pterm.Red(s.Error.Error()), dimPlaceholder()}
 	}
-	if strings.Contains(status, "modified") {
-		return pterm.Yellow(status)
+	return []string{
+		s.Name,
+		s.Branch,
+		formatCommitCount(s.CommitCount, maxCommits),
+		formatCommitTime(s.LastCommit),
+		formatLocalStatus(s),
+		formatSyncState(s),
 	}
-	return status
 }
 
-func colorSyncState(state string) string {
-	if state == git.StateSynced {
-		return pterm.Green(state)
+func formatLocalStatus(s *git.RepoStatus) string {
+	switch {
+	case s.CommitCount == 0:
+		return "Empty repo."
+	case s.ModifiedFiles > 0:
+		return pterm.Yellow(fmt.Sprintf("%d files modified", s.ModifiedFiles))
+	default:
+		return pterm.Green("Clean")
 	}
-	if strings.HasPrefix(state, "Behind") {
-		return pterm.Red(state)
+}
+
+func formatSyncState(s *git.RepoStatus) string {
+	var state string
+	switch {
+	case s.CommitCount == 0:
+		state = dimPlaceholder()
+	case s.Unborn:
+		// Commits have been fetched, but none are in the local branch: typically, the
+		// repository was still empty when it was cloned.
+		state = pterm.Red("Not pulled")
+	case !s.HasUpstream:
+		state = pterm.Yellow("No upstream")
+	case s.Ahead > 0 && s.Behind > 0:
+		state = pterm.Magenta(fmt.Sprintf("Diverged (+%d, -%d)", s.Ahead, s.Behind))
+	case s.Ahead > 0:
+		state = pterm.Blue(fmt.Sprintf("Ahead (+%d)", s.Ahead))
+	case s.Behind > 0:
+		state = pterm.Red(fmt.Sprintf("Behind (-%d)", s.Behind))
+	default:
+		state = pterm.Green("Synced")
 	}
-	if strings.HasPrefix(state, "Ahead") {
-		return pterm.Blue(state)
-	}
-	if strings.HasPrefix(state, "Diverged") {
-		return pterm.Magenta(state)
-	}
-	if state == "" {
-		return dimPlaceholder()
+
+	if s.FetchErr != nil {
+		state += pterm.Yellow(" (stale)")
 	}
 	return state
 }

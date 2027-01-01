@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liffiton/repoman/internal/git"
+	"github.com/pterm/pterm"
 )
 
 func TestSortRepoStatusesByName(t *testing.T) {
@@ -44,7 +45,7 @@ func TestSortRepoStatusesByDateOldestFirst(t *testing.T) {
 
 func TestSortRepoStatusesByDateKeepsBadReposLast(t *testing.T) {
 	statuses := []git.RepoStatus{
-		{Name: "Missing", Status: git.StatusMissing},
+		{Name: "Missing", Missing: true},
 		{Name: "Older", LastCommit: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 		{Name: "Error", Error: errors.New("failed")},
 		{Name: "Newer", LastCommit: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
@@ -86,5 +87,30 @@ func TestValidateSortField(t *testing.T) {
 
 	if err := validateSortField("last-commit"); err == nil {
 		t.Error("validateSortField(\"last-commit\") returned nil, want error")
+	}
+}
+
+func TestStatusRow(t *testing.T) {
+	tests := []struct {
+		name      string
+		wantLocal string
+		wantSync  string
+		status    git.RepoStatus
+	}{
+		{"empty", "Empty repo.", "-", git.RepoStatus{Branch: "main", Unborn: true}},
+		{"not pulled", "Clean", "Not pulled", git.RepoStatus{Branch: "main", Unborn: true, CommitCount: 2}},
+		{"diverged", "3 files modified", "Diverged (+1, -2)", git.RepoStatus{Branch: "main", CommitCount: 4, HasUpstream: true, Ahead: 1, Behind: 2, ModifiedFiles: 3}},
+		{"stale", "Clean", "Synced (stale)", git.RepoStatus{Branch: "main", CommitCount: 2, HasUpstream: true, FetchErr: errors.New("failed")}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			row := statusRow(&tt.status, 4)
+			for i, want := range map[int]string{4: tt.wantLocal, 5: tt.wantSync} {
+				if got := pterm.RemoveColorFromString(row[i]); got != want {
+					t.Errorf("column %d: got %q, want %q", i, got, want)
+				}
+			}
+		})
 	}
 }

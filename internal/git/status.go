@@ -1,33 +1,30 @@
 package git
 
 import (
-	"cmp"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
-// RepoStatus contains the status of a repository.
+// RepoStatus describes the state of a local repository.
+// If Missing or Error is set, the repository could not be read and the fields describing
+// its contents are not meaningful.
 type RepoStatus struct {
-	Error       error
-	LastCommit  time.Time
-	Name        string
-	Branch      string
-	Status      string
-	SyncState   string
-	CommitCount int
+	LastCommit    time.Time // author time of the latest commit; zero if there are none
+	Error         error     // the status could not be determined
+	FetchErr      error     // fetching failed, so information about the remote may be stale
+	Name          string
+	Branch        string // "(detached)" if no branch is checked out
+	CommitCount   int    // commits on all branches, including remote-tracking ones
+	ModifiedFiles int    // changed or untracked files
+	Ahead         int    // commits not in the upstream branch
+	Behind        int    // upstream commits not in the current branch
+	Missing       bool   // the repository directory does not exist
+	Unborn        bool   // the current branch has no commits yet
+	HasUpstream   bool   // Ahead and Behind are known; false if the upstream is unset or gone
 }
-
-const (
-	// StatusClean indicates the working tree has no changes.
-	StatusClean = "Clean"
-	// StatusMissing indicates the repository directory does not exist.
-	StatusMissing = "Missing"
-	// StatusEmpty indicates the repository has no commits.
-	StatusEmpty = "Empty repo."
-	// StateSynced indicates the repository is up to date with the remote.
-	StateSynced = "Synced"
-)
 
 // GetRepoStatus checks the repository at the given path, first fetching from its
 // remote if fetch is true. Failures are reported in the returned status.
@@ -36,42 +33,72 @@ func GetRepoStatus(name, path string, fetch bool) RepoStatus {
 
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			status.Status = StatusMissing
+			status.Missing = true
 		} else {
 			status.Error = fmt.Errorf("failed to access path: %w", err)
 		}
 		return status
 	}
 
-	var fetchErr error
 	if fetch {
-		fetchErr = Fetch(path)
+		status.FetchErr = Fetch(path)
 	}
 
-	status.Branch = GetBranch(path)
-
-	var err error
-	status.CommitCount, err = GetCommitCount(path)
+	out, err := runLocal(path, "status", "--porcelain=v2", "--branch")
+	if err == nil {
+		err = status.parsePorcelain(out)
+	}
 	if err != nil {
-		status.Error = fmt.Errorf("failed to get commit count: %w", err)
+		status.Error = fmt.Errorf("failed to get status: %w", err)
 		return status
 	}
 
-	var syncErr, timeErr error
-	if status.CommitCount == 0 {
-		status.Status = StatusEmpty
-	} else {
-		status.Status, err = GetStatus(path)
-		if err != nil {
-			status.Error = err
-			return status
-		}
-		status.SyncState, syncErr = GetSyncState(path)
-		status.LastCommit, timeErr = GetLastCommitTime(path)
+	status.CommitCount, status.LastCommit, err = commitSummary(path)
+	if err != nil {
+		status.Error = fmt.Errorf("failed to read commits: %w", err)
 	}
-
-	// Report only the first error, in order of importance.
-	status.Error = cmp.Or(syncErr, fetchErr, timeErr)
-
 	return status
+}
+
+// parsePorcelain fills in the status from the output of
+// 'git status --porcelain=v2 --branch': "# <key> <value>" headers, then a line per file.
+func (s *RepoStatus) parsePorcelain(out string) error {
+	for line := range strings.Lines(out) {
+		header, isHeader := strings.CutPrefix(line, "# ")
+		if !isHeader {
+			s.ModifiedFiles++
+			continue
+		}
+
+		key, value, _ := strings.Cut(strings.TrimSpace(header), " ")
+		switch key {
+		case "branch.oid":
+			s.Unborn = value == "(initial)"
+		case "branch.head":
+			s.Branch = value
+		case "branch.ab": // only present if both HEAD and the upstream have commits
+			if _, err := fmt.Sscanf(value, "+%d -%d", &s.Ahead, &s.Behind); err != nil {
+				return fmt.Errorf("unexpected ahead/behind counts %q: %w", value, err)
+			}
+			s.HasUpstream = true
+		}
+	}
+	return nil
+}
+
+// commitSummary returns the number of commits in the repository and the time of the
+// latest one, across all branches. The time is zero if there are no commits.
+func commitSummary(path string) (count int, latest time.Time, err error) {
+	// Prints one line per commit, latest first. Signatures would add extra lines if the
+	// user has set log.showSignature.
+	out, err := runLocal(path, "log", "--all", "--no-show-signature", "--format=%at")
+	if err != nil || out == "" {
+		return 0, time.Time{}, err
+	}
+	first, _, _ := strings.Cut(out, "\n")
+	sec, err := strconv.ParseInt(first, 10, 64)
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("failed to parse commit time: %w", err)
+	}
+	return strings.Count(out, "\n"), time.Unix(sec, 0), nil
 }

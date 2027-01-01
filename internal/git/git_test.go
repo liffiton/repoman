@@ -20,6 +20,13 @@ func runGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
+// configUser sets the identity used for commits in the repository at path.
+func configUser(t *testing.T, path string) {
+	t.Helper()
+	runGit(t, path, "config", "user.email", "test@example.com")
+	runGit(t, path, "config", "user.name", "Test User")
+}
+
 // initRepo creates an empty repository at path.
 func initRepo(t *testing.T, path string) {
 	t.Helper()
@@ -27,8 +34,7 @@ func initRepo(t *testing.T, path string) {
 		t.Fatalf("failed to create repo dir: %v", err)
 	}
 	runGit(t, path, "init", "-b", "main")
-	runGit(t, path, "config", "user.email", "test@example.com")
-	runGit(t, path, "config", "user.name", "Test User")
+	configUser(t, path)
 }
 
 // commitFile writes a file in the repository at path and commits it.
@@ -143,32 +149,6 @@ func TestURLConversion(t *testing.T) {
 	}
 }
 
-func TestGetLastCommitTime(t *testing.T) {
-	repoPath := filepath.Join(t.TempDir(), "repo")
-	initRepo(t, repoPath)
-
-	// Test empty repo
-	commitTime, err := GetLastCommitTime(repoPath)
-	if err != nil {
-		t.Errorf("expected no error for empty repository, got %v", err)
-	}
-	if !commitTime.IsZero() {
-		t.Errorf("expected zero time for empty repository, got %v", commitTime)
-	}
-
-	now := time.Now().Unix()
-	commitFile(t, repoPath, "test.txt", "hello")
-
-	commitTime, err = GetLastCommitTime(repoPath)
-	if err != nil {
-		t.Fatalf("GetLastCommitTime failed: %v", err)
-	}
-
-	if commitTime.Unix() < now {
-		t.Errorf("expected commit time to be at least %d, got %d", now, commitTime.Unix())
-	}
-}
-
 func TestPullEmptyRepo(t *testing.T) {
 	tmpDir := t.TempDir()
 	remote := filepath.Join(tmpDir, "remote.git")
@@ -254,11 +234,11 @@ func TestRunGitCmdLingeringChild(t *testing.T) {
 	fakeGit(t, "sleep 2 &\necho ok\n")
 	shorten(t, &outputWaitDelay, 100*time.Millisecond)
 
-	output, err := runGitCmd(time.Minute, false, "fetch")
+	output, _, err := runGitCmd(time.Minute, false, "fetch")
 	if err != nil {
 		t.Errorf("expected success, got %v", err)
 	}
-	if string(output) != "ok\n" {
+	if output != "ok\n" {
 		t.Errorf("unexpected output: %q", output)
 	}
 }
@@ -267,7 +247,7 @@ func TestRunGitCmdTimeout(t *testing.T) {
 	fakeGit(t, "exec sleep 30\n")
 
 	start := time.Now()
-	_, err := runGitCmd(100*time.Millisecond, false, "fetch")
+	_, _, err := runGitCmd(100*time.Millisecond, false, "fetch")
 	if !errors.Is(err, errTimedOut) {
 		t.Errorf("expected a timeout error, got %v", err)
 	}

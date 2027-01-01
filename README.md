@@ -90,6 +90,8 @@ repoman status --sort=date
 
 Missing or errored repositories are always listed at the bottom.
 
+The sync state compares the checked-out branch to its upstream: `Synced`, `Ahead`, `Behind`, `Diverged`, or `No upstream`. `Not pulled` means commits have been fetched into a repository whose local branch is still empty; run `repoman sync` to get them. If fetching fails (e.g., when offline), the last known state is shown and marked `(stale)`, and the errors are listed below the table.
+
 ### 5. Self-Update
 Update the `repoman` binary to the latest version:
 
