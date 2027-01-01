@@ -179,3 +179,31 @@ func TestExtractRepoName(t *testing.T) {
 		}
 	}
 }
+
+func TestIDEscaping(t *testing.T) {
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "test-key")
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	if _, err := client.GetAssignments("../a?b"); err != nil {
+		t.Fatalf("GetAssignments failed: %v", err)
+	}
+	if want := "/api/v1/courses/..%2Fa%3Fb/assignments"; gotPath != want {
+		t.Errorf("expected path %s, got %s", want, gotPath)
+	}
+
+	if _, err := client.GetAssignmentRepos("../a?b"); err != nil {
+		t.Fatalf("GetAssignmentRepos failed: %v", err)
+	}
+	if want := "/api/v1/assignments/..%2Fa%3Fb/repos"; gotPath != want {
+		t.Errorf("expected path %s, got %s", want, gotPath)
+	}
+}

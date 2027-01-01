@@ -55,13 +55,8 @@ func NewClient(baseURLStr, apiKey string) (*Client, error) {
 	}, nil
 }
 
-func (c *Client) doRequest(method, path string) (*http.Response, error) {
-	u, err := url.JoinPath(c.baseURL.String(), "api", "v1", path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to construct URL: %w", err)
-	}
-
-	req, err := http.NewRequest(method, u, http.NoBody)
+func (c *Client) doRequest(method string, u *url.URL) (*http.Response, error) {
+	req, err := http.NewRequest(method, u.String(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -106,7 +101,7 @@ func (c *Client) doRequest(method, path string) (*http.Response, error) {
 
 // GetCourses fetches the list of courses.
 func (c *Client) GetCourses() ([]Course, error) {
-	resp, err := c.doRequest("GET", "/courses")
+	resp, err := c.doRequest("GET", c.baseURL.JoinPath("api/v1/courses"))
 	if err != nil {
 		return nil, err
 	}
@@ -121,8 +116,8 @@ func (c *Client) GetCourses() ([]Course, error) {
 
 // GetAssignments fetches the list of assignments for a course.
 func (c *Client) GetAssignments(courseID string) ([]Assignment, error) {
-	path := fmt.Sprintf("/courses/%s/assignments", courseID)
-	resp, err := c.doRequest("GET", path)
+	u := c.baseURL.JoinPath("api/v1/courses", url.PathEscape(courseID), "assignments")
+	resp, err := c.doRequest("GET", u)
 	if err != nil {
 		return nil, err
 	}
@@ -137,8 +132,8 @@ func (c *Client) GetAssignments(courseID string) ([]Assignment, error) {
 
 // GetAssignmentRepos fetches the list of repositories for an assignment.
 func (c *Client) GetAssignmentRepos(assignmentID string) ([]Repo, error) {
-	path := fmt.Sprintf("/assignments/%s/repos", assignmentID)
-	resp, err := c.doRequest("GET", path)
+	u := c.baseURL.JoinPath("api/v1/assignments", url.PathEscape(assignmentID), "repos")
+	resp, err := c.doRequest("GET", u)
 	if err != nil {
 		return nil, err
 	}
