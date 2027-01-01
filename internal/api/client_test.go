@@ -207,3 +207,28 @@ func TestIDEscaping(t *testing.T) {
 		t.Errorf("expected path %s, got %s", want, gotPath)
 	}
 }
+
+func TestRepoWebURLs(t *testing.T) {
+	tests := []struct {
+		url         string
+		branch      string
+		wantWeb     string
+		wantCompare string
+	}{
+		{"https://github.com/org/lab1.git", "main", "https://github.com/org/lab1", "https://github.com/org/lab1/compare/abc...main"},
+		{"https://user:secret@github.com/org/lab1/", "fix/a#1", "https://github.com/org/lab1", "https://github.com/org/lab1/compare/abc...fix/a%231"},
+		{"git@github.com:org/lab1.git", "main", "", ""},
+		{"file:///tmp/lab1", "main", "", ""},
+		{"https://github.com/org/\x1b]8;;lab1", "main", "", ""},
+		{"", "main", "", ""},
+	}
+	for _, tt := range tests {
+		r := Repo{URL: tt.url}
+		if got := r.WebURL(); got != tt.wantWeb {
+			t.Errorf("WebURL() for %q = %q, want %q", tt.url, got, tt.wantWeb)
+		}
+		if got := r.CompareURL("abc", tt.branch); got != tt.wantCompare {
+			t.Errorf("CompareURL() for %q = %q, want %q", tt.url, got, tt.wantCompare)
+		}
+	}
+}

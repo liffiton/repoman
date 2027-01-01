@@ -66,11 +66,16 @@ var statusCmd = &cobra.Command{
 			maxCommits = max(maxCommits, s.CommitCount)
 		}
 
+		repos := make(map[string]api.Repo, len(ctx.Repos))
+		for _, r := range ctx.Repos {
+			repos[r.Name] = r
+		}
+
 		results := make([][]string, len(repoStatuses)+1)
 		results[0] = []string{"STUDENT/REPO", "BRANCH", "COMMITS", "LAST COMMIT", "LOCAL STATUS", "SYNC STATE"}
 
 		for i := range repoStatuses {
-			results[i+1] = statusRow(&repoStatuses[i], maxCommits)
+			results[i+1] = statusRow(&repoStatuses[i], repos[repoStatuses[i].Name], maxCommits)
 		}
 
 		_ = pterm.DefaultTable.WithHasHeader().WithData(results).Render()
@@ -124,21 +129,22 @@ func dimPlaceholder(width ...int) string {
 }
 
 // statusRow returns the cells of a repository's row in the status table.
-func statusRow(s *git.RepoStatus, maxCommits int) []string {
+func statusRow(s *git.RepoStatus, repo api.Repo, maxCommits int) []string {
+	name := ui.Link(repo.WebURL(), s.Name)
 	if isBadStatus(s) {
 		label := "Error"
 		if s.Missing {
 			label = "Missing"
 		}
-		return []string{s.Name, dimPlaceholder(), dimPlaceholder(7), dimPlaceholder(), pterm.Red(label), dimPlaceholder()}
+		return []string{name, dimPlaceholder(), dimPlaceholder(7), dimPlaceholder(), pterm.Red(label), dimPlaceholder()}
 	}
 	return []string{
-		s.Name,
+		name,
 		s.Branch,
 		formatCommitCount(s.CommitCount, maxCommits),
 		formatCommitTime(s.LastCommit),
 		formatLocalStatus(s),
-		formatSyncState(s),
+		formatSyncState(s, repo),
 	}
 }
 
@@ -153,7 +159,7 @@ func formatLocalStatus(s *git.RepoStatus) string {
 	}
 }
 
-func formatSyncState(s *git.RepoStatus) string {
+func formatSyncState(s *git.RepoStatus, repo api.Repo) string {
 	var state string
 	switch {
 	case s.CommitCount == 0:
@@ -169,7 +175,9 @@ func formatSyncState(s *git.RepoStatus) string {
 	case s.Ahead > 0:
 		state = pterm.Blue(fmt.Sprintf("Ahead (+%d)", s.Ahead))
 	case s.Behind > 0:
-		state = pterm.Red(fmt.Sprintf("Behind (-%d)", s.Behind))
+		// Link to the changes that have not been pulled. (This would not work for a
+		// diverged branch, as the web page knows nothing of the local commits.)
+		state = ui.Link(repo.CompareURL(s.HeadCommit, s.UpstreamBranch), pterm.Red(fmt.Sprintf("Behind (-%d)", s.Behind)))
 	default:
 		state = pterm.Green("Synced")
 	}

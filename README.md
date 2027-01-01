@@ -100,6 +100,8 @@ Missing or errored repositories are always listed at the bottom.
 
 The sync state compares the checked-out branch to its upstream: `Synced`, `Ahead`, `Behind`, `Diverged`, or `No upstream`. `Not pulled` means commits have been fetched into a repository whose local branch is still empty; run `repoman sync` to get them. If fetching a repository fails, its last known state is shown and marked `(stale)`, and the error is listed below the table. If a repository cannot be read at all, its local status is `Error`, with the details also below the table.
 
+In terminals that support links, repository names link to their GitHub pages, and `Behind` links to a comparison showing the commits you have not pulled yet.
+
 `status` always gets the list of repositories from the web application, so it does not work offline, even with `--no-fetch` (which only skips fetching from the Git remotes).
 
 ### 5. Self-Update

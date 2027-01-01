@@ -51,7 +51,7 @@ var syncCmd = &cobra.Command{
 		failed := 0
 		for i, err := range errs {
 			if err != nil {
-				ui.Error.Printf("Error syncing %s: %v\n", ctx.Repos[i].Name, err)
+				ui.Error.Printf("Error syncing %s: %v\n", ui.Link(ctx.Repos[i].WebURL(), ctx.Repos[i].Name), err)
 				failed++
 			}
 		}

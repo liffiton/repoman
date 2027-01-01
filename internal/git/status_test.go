@@ -3,6 +3,7 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,10 +19,11 @@ func cloneRepo(t *testing.T, src string) string {
 	return path
 }
 
-// checkStatus compares a status to want, ignoring LastCommit.
+// checkStatus compares a status to want, ignoring LastCommit, HeadCommit, and UpstreamBranch.
 func checkStatus(t *testing.T, got, want RepoStatus) { //nolint:gocritic // copies are fine in tests
 	t.Helper()
 	got.LastCommit = time.Time{}
+	got.HeadCommit, got.UpstreamBranch = "", ""
 	if got != want {
 		t.Errorf("unexpected status:\n got %+v\nwant %+v", got, want)
 	}
@@ -36,6 +38,13 @@ func TestGetRepoStatus(t *testing.T) {
 	checkStatus(t, status, RepoStatus{Name: "repo", Branch: "main", CommitCount: 1, HasUpstream: true})
 	if status.LastCommit.Before(start) || status.LastCommit.After(time.Now()) {
 		t.Errorf("unexpected last commit time: %v", status.LastCommit)
+	}
+
+	if head, err := runLocal(path, "rev-parse", "HEAD"); err != nil || status.HeadCommit != strings.TrimSpace(head) {
+		t.Errorf("HeadCommit = %q, want %q (error: %v)", status.HeadCommit, head, err)
+	}
+	if status.UpstreamBranch != "main" {
+		t.Errorf("UpstreamBranch = %q, want %q", status.UpstreamBranch, "main")
 	}
 
 	// The remote gains two commits, which are only noticed after fetching.

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liffiton/repoman/internal/api"
 	"github.com/liffiton/repoman/internal/git"
 	"github.com/pterm/pterm"
 )
@@ -75,7 +76,7 @@ func TestStatusRow(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			row := statusRow(&tt.status, 4)
+			row := statusRow(&tt.status, api.Repo{}, 4)
 			for i, want := range map[int]string{4: tt.wantLocal, 5: tt.wantSync} {
 				if got := pterm.RemoveColorFromString(row[i]); got != want {
 					t.Errorf("column %d: got %q, want %q", i, got, want)

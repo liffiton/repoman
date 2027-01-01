@@ -32,6 +32,40 @@ type Repo struct {
 	URL  string `json:"url"`
 }
 
+// WebURL returns the address of the repository's web page, or "" if its clone URL is not
+// a valid HTTP(S) URL.
+func (r Repo) WebURL() string {
+	u := r.parseWebURL()
+	if u == nil {
+		return ""
+	}
+	return u.String()
+}
+
+// CompareURL returns the address of the web page showing the changes on branch since the
+// given commit, or "" if the repository has no web page.
+func (r Repo) CompareURL(commit, branch string) string {
+	u := r.parseWebURL()
+	if u == nil {
+		return ""
+	}
+	u.Path += "/compare/" + commit + "..." + branch // escaped as needed by String
+	return u.String()
+}
+
+// parseWebURL derives the address of the repository's web page from its clone URL. It
+// returns nil if the clone URL is not a valid HTTP(S) URL.
+func (r Repo) parseWebURL() *url.URL {
+	u, err := url.Parse(r.URL) // rejects control characters
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil
+	}
+	u.User = nil
+	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), ".git")
+	u.RawPath = ""
+	return u
+}
+
 // Client is a client for the Repoman web application.
 type Client struct {
 	httpClient *http.Client

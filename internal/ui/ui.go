@@ -37,6 +37,18 @@ func Setup() {
 	}
 }
 
+// Link returns text as a clickable link to url, using the OSC 8 escape sequence. It
+// returns the plain text if url is empty or stdout is not a terminal. Terminals that do
+// not support links show only the text.
+func Link(url, text string) string {
+	if !isTerminal || url == "" {
+		return text
+	}
+	// pterm only recognizes links without parameters (between the semicolons) when
+	// measuring the width of text.
+	return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+}
+
 // PrintHeader prints a header at the start of the program
 func PrintHeader(title string) {
 	RepomanTitle := pterm.NewRGB(60, 140, 250)

@@ -11,18 +11,20 @@ import (
 // If Missing or Error is set, the repository could not be read and the fields describing
 // its contents are not meaningful.
 type RepoStatus struct {
-	LastCommit    time.Time // author time of the latest commit; zero if there are none
-	Error         error     // the status could not be determined
-	FetchErr      error     // fetching failed, so information about the remote may be stale
-	Name          string
-	Branch        string // "(detached)" if no branch is checked out
-	CommitCount   int    // commits on all branches, including remote-tracking ones
-	ModifiedFiles int    // changed or untracked files
-	Ahead         int    // commits not in the upstream branch
-	Behind        int    // upstream commits not in the current branch
-	Missing       bool   // the repository directory does not exist
-	Unborn        bool   // the current branch has no commits yet
-	HasUpstream   bool   // Ahead and Behind are known; false if the upstream is unset or gone
+	LastCommit     time.Time // author time of the latest commit; zero if there are none
+	Error          error     // the status could not be determined
+	FetchErr       error     // fetching failed, so information about the remote may be stale
+	Name           string
+	Branch         string // "(detached)" if no branch is checked out
+	HeadCommit     string // hash of the checked-out commit; empty if Unborn
+	UpstreamBranch string // name of the upstream branch on its remote, e.g., "main"; empty if unset
+	CommitCount    int    // commits on all branches, including remote-tracking ones
+	ModifiedFiles  int    // changed or untracked files
+	Ahead          int    // commits not in the upstream branch
+	Behind         int    // upstream commits not in the current branch
+	Missing        bool   // the repository directory does not exist
+	Unborn         bool   // the current branch has no commits yet
+	HasUpstream    bool   // Ahead and Behind are known; false if the upstream is unset or gone
 }
 
 // GetRepoStatus checks the repository at the given path, first fetching from its
@@ -74,8 +76,13 @@ func (s *RepoStatus) parsePorcelain(out string) error {
 		switch key {
 		case "branch.oid":
 			s.Unborn = value == "(initial)"
+			if !s.Unborn {
+				s.HeadCommit = value
+			}
 		case "branch.head":
 			s.Branch = value
+		case "branch.upstream":
+			_, s.UpstreamBranch, _ = strings.Cut(value, "/") // remove the remote's name
 		case "branch.ab": // only present if both HEAD and the upstream have commits
 			if _, err := fmt.Sscanf(value, "+%d -%d", &s.Ahead, &s.Behind); err != nil {
 				return fmt.Errorf("unexpected ahead/behind counts %q: %w", value, err)
