@@ -4,9 +4,10 @@ This document provides instructions for developers who want to contribute to Rep
 
 ## Prerequisites
 
-- **Go**: Version 1.21 or later.
+- **Go**: Version 1.26 or later.
 - **Git**: Required for cloning the repository and for Repoman's core functionality.
-- **golangci-lint**: Recommended for local linting.
+- **golangci-lint**: Version 2, recommended for local linting.
+- **goimports**: Recommended for formatting and managing imports.
 
 ## Getting Started
 
@@ -49,9 +50,15 @@ go test -cover ./...
 
 ## Linting
 
-We use `golangci-lint` for code quality. To install it locally:
+We use `golangci-lint` (v2) for code quality. To install the latest release locally:
 ```bash
-go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.16.0
+```
+See the [golangci-lint installation docs](https://golangci-lint.run/docs/welcome/install/) for other methods.
+
+To install `goimports`:
+```bash
+go install golang.org/x/tools/cmd/goimports@latest
 ```
 
 Run the linter:
@@ -66,6 +73,7 @@ golangci-lint run
 - `internal/api/`: Client for the Repoman web application.
 - `internal/config/`: Configuration management (user settings and workspace state).
 - `internal/git/`: Git operation wrappers and concurrent management.
+- `internal/ui/`: Terminal UI helpers and styles.
 - `internal/update/`: Self-update logic.
 
 ## Release Process

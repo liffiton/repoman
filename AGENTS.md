@@ -20,7 +20,6 @@ Repoman uses standard Go toolchain commands for quality assurance.
 - **Run tests with coverage:** `go test -cover ./...`
 - **Run a single test:** `go test -v -run ^TestName$ ./path/to/package`
   - *Example:* `go test -v -run ^TestSync$ ./internal/git`
-- **Run tests in a specific file:** `go test -v ./path/to/package/file_test.go`
 
 ### Build
 - **Build the binary:** `go build`
@@ -58,14 +57,10 @@ Repoman uses standard Go toolchain commands for quality assurance.
 - `internal/update`: Self-update logic using GitHub Releases.
 - `internal/ui`: Terminal UI helpers using `pterm` for progress bars, styled text, and interactive prompts.
 
-### Key Files & Responsibilities
-- `cmd/root.go`: Root command definition. (No root-level global flags are defined; flags are scoped to individual subcommands.)
-- `cmd/sync.go`: Implementation of the `sync` command, uses `internal/git` to clone/pull repos.
-- `cmd/status.go`: Implementation of the `status` command, checks local repo states.
-- `internal/api/client.go`: Defines the `Repo` struct (`Name`, `URL`), `Course` struct (`ID`, `Name`), `Assignment` struct (`ID`, `Name`), the `Client` for API communication, and `extractRepoName` for URL name extraction.
-- `internal/git/git.go`: Contains git operation wrappers including `Sync`, `Clone`, `Pull`, `Fetch`, `GetStatus`, `GetBranch`, `GetCommitCount`, `GetSyncState`, `GetLastCommitTime`, and URL utilities `ToSSH` and `ToHTTP`. All git operations also have `*Ctx` variants for context-aware cancellation.
-- `internal/git/manager.go`: Defines `RepoInfo` (`Name`, `URL`, `Path`, `UseHTTP`), `RepoStatus` (`Name`, `Status`, `Error`, `Branch`, `CommitCount`, `SyncState`, `LastCommitTime`), the `Manager` for parallel execution, and status constants: `StatusMissing`, `StatusError`, `StateUnknown`, `StateStale`, `StateSynced`.
-- `internal/config/config.go`: Handles the user config file via `os.UserConfigDir()` (e.g., `~/.config/repoman/config.json` on Linux) and local `.repoman.json`.
+### Key Conventions
+- Flags are scoped to individual subcommands; there are no root-level global flags.
+- User config lives under `os.UserConfigDir()` (e.g., `~/.config/repoman/config.json` on Linux). Workspace config is `.repoman.json` in the workspace root, found by searching upward from the current directory.
+- `API_SPEC.md` defines the web application's API. Keep `internal/api` consistent with it.
 
 ### Self-Update Strategy
 - Releases should be hosted on **GitHub Releases**.
