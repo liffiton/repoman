@@ -77,8 +77,11 @@ var statusCmd = &cobra.Command{
 		_ = pterm.DefaultTable.WithHasHeader().WithData(results).Render()
 
 		for _, s := range repoStatuses {
-			if s.FetchErr != nil && s.Error == nil { // other errors are in the table
+			if s.FetchErr != nil {
 				ui.Warning.Printf("Could not fetch %s: %v\n", s.Name, s.FetchErr)
+			}
+			if s.Error != nil {
+				ui.Error.Printf("Could not check %s: %v\n", s.Name, s.Error)
 			}
 		}
 
@@ -123,11 +126,12 @@ func dimPlaceholder(width ...int) string {
 
 // statusRow returns the cells of a repository's row in the status table.
 func statusRow(s *git.RepoStatus, maxCommits int) []string {
-	if s.Missing {
-		return []string{s.Name, dimPlaceholder(), dimPlaceholder(7), dimPlaceholder(), pterm.Red("Missing"), dimPlaceholder()}
-	}
-	if s.Error != nil {
-		return []string{s.Name, "ERROR", dimPlaceholder(7), dimPlaceholder(), pterm.Red(s.Error.Error()), dimPlaceholder()}
+	if isBadStatus(s) {
+		label := "Error"
+		if s.Missing {
+			label = "Missing"
+		}
+		return []string{s.Name, dimPlaceholder(), dimPlaceholder(7), dimPlaceholder(), pterm.Red(label), dimPlaceholder()}
 	}
 	return []string{
 		s.Name,

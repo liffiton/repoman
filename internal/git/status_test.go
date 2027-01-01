@@ -108,7 +108,12 @@ func TestGetRepoStatusUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	checkStatus(t, GetRepoStatus("repo", filepath.Join(dir, "missing"), true), RepoStatus{Name: "repo", Missing: true})
 
-	// A directory that is not a git repository
+	// A directory that is not a git repository, even if it is inside one
+	initRepo(t, dir)
+	dir = filepath.Join(dir, "plain")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatalf("failed to create directory: %v", err)
+	}
 	if status := GetRepoStatus("repo", dir, false); status.Error == nil {
 		t.Errorf("expected an error, got %+v", status)
 	}

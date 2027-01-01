@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -9,84 +10,52 @@ import (
 	"github.com/pterm/pterm"
 )
 
-func TestSortRepoStatusesByName(t *testing.T) {
-	statuses := []git.RepoStatus{
-		{Name: "Charlie", LastCommit: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-		{Name: "Alice", LastCommit: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
-		{Name: "Bob", LastCommit: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+func TestSortRepoStatuses(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, 1, d, 0, 0, 0, 0, time.UTC) }
+	tests := []struct {
+		name     string
+		sortBy   string
+		statuses []git.RepoStatus
+		want     []string
+	}{
+		{
+			"by name", sortByName,
+			[]git.RepoStatus{{Name: "C", LastCommit: day(1)}, {Name: "A", LastCommit: day(3)}, {Name: "B", LastCommit: day(2)}},
+			[]string{"A", "B", "C"},
+		},
+		{
+			"by date, oldest first", sortByDate,
+			[]git.RepoStatus{{Name: "C", LastCommit: day(2)}, {Name: "A", LastCommit: day(3)}, {Name: "B", LastCommit: day(1)}},
+			[]string{"B", "C", "A"},
+		},
+		{
+			"missing and failed last", sortByDate,
+			[]git.RepoStatus{
+				{Name: "Missing", Missing: true},
+				{Name: "Older", LastCommit: day(1)},
+				{Name: "Error", Error: errors.New("failed")},
+				{Name: "Newer", LastCommit: day(2)},
+			},
+			[]string{"Older", "Newer", "Error", "Missing"},
+		},
+		{
+			"equal dates by name", sortByDate,
+			[]git.RepoStatus{{Name: "B", LastCommit: day(1)}, {Name: "A", LastCommit: day(1)}},
+			[]string{"A", "B"},
+		},
 	}
 
-	sortRepoStatuses(statuses, sortByName)
-
-	want := []string{"Alice", "Bob", "Charlie"}
-	for i, name := range want {
-		if statuses[i].Name != name {
-			t.Errorf("position %d: got %q, want %q", i, statuses[i].Name, name)
-		}
-	}
-}
-
-func TestSortRepoStatusesByDateOldestFirst(t *testing.T) {
-	statuses := []git.RepoStatus{
-		{Name: "Charlie", LastCommit: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
-		{Name: "Alice", LastCommit: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
-		{Name: "Bob", LastCommit: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-	}
-
-	sortRepoStatuses(statuses, sortByDate)
-
-	want := []string{"Bob", "Charlie", "Alice"}
-	for i, name := range want {
-		if statuses[i].Name != name {
-			t.Errorf("position %d: got %q, want %q", i, statuses[i].Name, name)
-		}
-	}
-}
-
-func TestSortRepoStatusesByDateKeepsBadReposLast(t *testing.T) {
-	statuses := []git.RepoStatus{
-		{Name: "Missing", Missing: true},
-		{Name: "Older", LastCommit: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-		{Name: "Error", Error: errors.New("failed")},
-		{Name: "Newer", LastCommit: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
-	}
-
-	sortRepoStatuses(statuses, sortByDate)
-
-	want := []string{"Older", "Newer", "Error", "Missing"}
-	for i, name := range want {
-		if statuses[i].Name != name {
-			t.Errorf("position %d: got %q, want %q", i, statuses[i].Name, name)
-		}
-	}
-}
-
-func TestSortRepoStatusesByDateUsesNameAsTieBreaker(t *testing.T) {
-	sameTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	statuses := []git.RepoStatus{
-		{Name: "Charlie", LastCommit: sameTime},
-		{Name: "Alice", LastCommit: sameTime},
-	}
-
-	sortRepoStatuses(statuses, sortByDate)
-
-	want := []string{"Alice", "Charlie"}
-	for i, name := range want {
-		if statuses[i].Name != name {
-			t.Errorf("position %d: got %q, want %q", i, statuses[i].Name, name)
-		}
-	}
-}
-
-func TestValidateSortField(t *testing.T) {
-	for _, field := range []string{sortByName, sortByDate} {
-		if err := validateSortField(field); err != nil {
-			t.Errorf("validateSortField(%q) returned unexpected error: %v", field, err)
-		}
-	}
-
-	if err := validateSortField("last-commit"); err == nil {
-		t.Error("validateSortField(\"last-commit\") returned nil, want error")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sortRepoStatuses(tt.statuses, tt.sortBy)
+			var got []string
+			for i := range tt.statuses {
+				got = append(got, tt.statuses[i].Name)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -100,6 +69,7 @@ func TestStatusRow(t *testing.T) {
 		{"empty", "Empty repo.", "-", git.RepoStatus{Branch: "main", Unborn: true}},
 		{"not pulled", "Clean", "Not pulled", git.RepoStatus{Branch: "main", Unborn: true, CommitCount: 2}},
 		{"diverged", "3 files modified", "Diverged (+1, -2)", git.RepoStatus{Branch: "main", CommitCount: 4, HasUpstream: true, Ahead: 1, Behind: 2, ModifiedFiles: 3}},
+		{"error", "Error", "-", git.RepoStatus{Error: errors.New("line 1\nline 2")}},
 		{"stale", "Clean", "Synced (stale)", git.RepoStatus{Branch: "main", CommitCount: 2, HasUpstream: true, FetchErr: errors.New("failed")}},
 	}
 

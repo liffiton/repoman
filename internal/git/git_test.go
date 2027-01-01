@@ -111,40 +111,32 @@ func TestValidateURL(t *testing.T) {
 	}
 }
 
-func TestURLConversion(t *testing.T) {
+func TestToSSH(t *testing.T) {
 	tests := []struct {
-		url      string
-		wantSSH  string
-		wantHTTP string
+		url  string
+		want string
 	}{
 		{
-			url:      "https://github.com/user/repo",
-			wantSSH:  "git@github.com:user/repo.git",
-			wantHTTP: "https://github.com/user/repo",
+			url:  "https://github.com/user/repo",
+			want: "git@github.com:user/repo.git",
 		},
 		{
-			url:      "https://github.com/user/repo.git",
-			wantSSH:  "git@github.com:user/repo.git",
-			wantHTTP: "https://github.com/user/repo.git",
+			url:  "https://github.com/user/repo.git",
+			want: "git@github.com:user/repo.git",
 		},
 		{
-			url:      "git@github.com:user/repo.git",
-			wantSSH:  "git@github.com:user/repo.git",
-			wantHTTP: "https://github.com/user/repo",
+			url:  "git@github.com:user/repo.git",
+			want: "git@github.com:user/repo.git",
 		},
 		{
-			url:      "ssh://git@github.com/user/repo.git",
-			wantSSH:  "ssh://git@github.com/user/repo.git",
-			wantHTTP: "https://github.com/user/repo",
+			url:  "ssh://git@github.com/user/repo.git",
+			want: "ssh://git@github.com/user/repo.git",
 		},
 	}
 
 	for _, tt := range tests {
-		if got := ToSSH(tt.url); got != tt.wantSSH {
-			t.Errorf("ToSSH(%q) = %q, want %q", tt.url, got, tt.wantSSH)
-		}
-		if got := ToHTTP(tt.url); got != tt.wantHTTP {
-			t.Errorf("ToHTTP(%q) = %q, want %q", tt.url, got, tt.wantHTTP)
+		if got := ToSSH(tt.url); got != tt.want {
+			t.Errorf("ToSSH(%q) = %q, want %q", tt.url, got, tt.want)
 		}
 	}
 }
@@ -234,7 +226,7 @@ func TestRunGitCmdLingeringChild(t *testing.T) {
 	fakeGit(t, "sleep 2 &\necho ok\n")
 	shorten(t, &outputWaitDelay, 100*time.Millisecond)
 
-	output, _, err := runGitCmd(time.Minute, false, "fetch")
+	output, err := runGitCmd(time.Minute, false, "fetch")
 	if err != nil {
 		t.Errorf("expected success, got %v", err)
 	}
@@ -247,7 +239,7 @@ func TestRunGitCmdTimeout(t *testing.T) {
 	fakeGit(t, "exec sleep 30\n")
 
 	start := time.Now()
-	_, _, err := runGitCmd(100*time.Millisecond, false, "fetch")
+	_, err := runGitCmd(100*time.Millisecond, false, "fetch")
 	if !errors.Is(err, errTimedOut) {
 		t.Errorf("expected a timeout error, got %v", err)
 	}

@@ -2,7 +2,6 @@ package git
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -31,12 +30,13 @@ type RepoStatus struct {
 func GetRepoStatus(name, path string, fetch bool) RepoStatus {
 	status := RepoStatus{Name: name}
 
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			status.Missing = true
-		} else {
-			status.Error = fmt.Errorf("failed to access path: %w", err)
-		}
+	exists, err := checkRepo(path)
+	if err != nil {
+		status.Error = err
+		return status
+	}
+	if !exists {
+		status.Missing = true
 		return status
 	}
 

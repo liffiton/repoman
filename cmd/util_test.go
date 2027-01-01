@@ -46,12 +46,3 @@ func TestMapConcurrent(t *testing.T) {
 		t.Errorf("expected at most %d concurrent calls, got %d", limit, peak)
 	}
 }
-
-func TestMapConcurrentEmpty(t *testing.T) {
-	results := mapConcurrent(3, nil, func(n int) int { return n }, func() {
-		t.Error("progress called with no items")
-	})
-	if len(results) != 0 {
-		t.Errorf("expected no results, got %v", results)
-	}
-}

@@ -16,7 +16,7 @@ const syncConcurrency = 6
 var useHTTP bool
 
 func init() {
-	syncCmd.Flags().BoolVar(&useHTTP, "http", false, "Use HTTP instead of SSH for git operations")
+	syncCmd.Flags().BoolVar(&useHTTP, "http", false, "Clone using the original HTTP(S) URLs instead of converting them to SSH")
 	rootCmd.AddCommand(syncCmd)
 }
 
@@ -49,16 +49,18 @@ var syncCmd = &cobra.Command{
 
 		fmt.Println() // New line after progress bar
 
-		successCount := 0
+		failed := 0
 		for i, err := range errs {
 			if err != nil {
 				ui.Error.Printf("Error syncing %s: %v\n", ctx.Repos[i].Name, err)
-			} else {
-				successCount++
+				failed++
 			}
 		}
+		if failed > 0 {
+			return fmt.Errorf("%d of %d repositories failed to sync", failed, len(ctx.Repos))
+		}
 
-		fmt.Println(ui.Success.Sprint("Sync complete. ") + fmt.Sprintf("%d/%d repositories synced successfully.", successCount, len(ctx.Repos)))
+		fmt.Println(ui.Success.Sprint("Sync complete. ") + fmt.Sprintf("%d repositories synced successfully.", len(ctx.Repos)))
 
 		return nil
 	},

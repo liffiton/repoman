@@ -105,26 +105,13 @@ func (cfg *Config) GetBaseURL() string {
 	return defaultBaseURL
 }
 
-// GetConfigPath returns the path to the repoman config file without creating directories.
+// GetConfigPath returns the path to the repoman config file.
 func GetConfigPath() (string, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("could not get user config dir: %w", err)
 	}
 	return filepath.Join(configDir, "repoman", configFileName), nil
-}
-
-// EnsureConfigDir creates the repoman config directory if it doesn't exist.
-func EnsureConfigDir() (string, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("could not get user config dir: %w", err)
-	}
-	repomanDir := filepath.Join(configDir, "repoman")
-	if err := os.MkdirAll(repomanDir, 0o700); err != nil {
-		return "", fmt.Errorf("could not create config directory: %w", err)
-	}
-	return repomanDir, nil
 }
 
 // Load loads the configuration. It tries the keyring first for the API key,
@@ -192,8 +179,8 @@ func (cfg *Config) Save() (*SaveResult, error) {
 
 	// Only write the file if there's actually something to save that isn't empty.
 	if saveCfg.APIKey != "" || saveCfg.BaseURL != "" {
-		if _, err := EnsureConfigDir(); err != nil {
-			return nil, err
+		if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+			return nil, fmt.Errorf("could not create config directory: %w", err)
 		}
 
 		data, err := json.MarshalIndent(saveCfg, "", "  ") //#nosec G117
@@ -208,10 +195,4 @@ func (cfg *Config) Save() (*SaveResult, error) {
 	}
 
 	return result, nil
-}
-
-// SetAPIKey specifically updates the API key.
-func (cfg *Config) SetAPIKey(key string) (*SaveResult, error) {
-	cfg.APIKey = key
-	return cfg.Save()
 }

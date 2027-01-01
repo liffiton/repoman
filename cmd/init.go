@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/liffiton/repoman/internal/api"
 	"github.com/liffiton/repoman/internal/config"
@@ -60,31 +61,18 @@ var initCmd = &cobra.Command{
 		}
 
 		// List active courses first, then archived ones, marked as such.
-		var courseOptions []string
-		courseMap := make(map[string]api.Course)
-		for _, archived := range []bool{false, true} {
-			for _, c := range courses {
-				if c.Archived != archived {
-					continue
-				}
-				option := c.Name
-				if archived {
-					option += " (archived)"
-				}
-				courseOptions = append(courseOptions, option)
-				courseMap[option] = c
+		sort.SliceStable(courses, func(i, j int) bool {
+			return !courses[i].Archived && courses[j].Archived
+		})
+		selectedCourse, err := ui.SelectOne("Select a course", courses, func(c api.Course) (name, id string) {
+			if c.Archived {
+				return c.Name + " (archived)", c.ID
 			}
-		}
-
-		selectedCourseOption, err := pterm.DefaultInteractiveSelect.
-			WithDefaultText("Select a course").
-			WithOptions(courseOptions).
-			WithMaxHeight(15).
-			Show()
+			return c.Name, c.ID
+		})
 		if err != nil {
 			return err
 		}
-		selectedCourse := courseMap[selectedCourseOption]
 
 		// 2. Select Assignment
 		assignments, err := client.GetAssignments(selectedCourse.ID)
@@ -96,23 +84,12 @@ var initCmd = &cobra.Command{
 			return errors.New("no assignments found for this course")
 		}
 
-		var assignmentOptions []string
-		assignmentMap := make(map[string]api.Assignment)
-		for _, a := range assignments {
-			option := a.Name
-			assignmentOptions = append(assignmentOptions, option)
-			assignmentMap[option] = a
-		}
-
-		selectedAssignmentOption, err := pterm.DefaultInteractiveSelect.
-			WithDefaultText("Select an assignment").
-			WithOptions(assignmentOptions).
-			WithMaxHeight(15).
-			Show()
+		selectedAssignment, err := ui.SelectOne("Select an assignment", assignments, func(a api.Assignment) (name, id string) {
+			return a.Name, a.ID
+		})
 		if err != nil {
 			return err
 		}
-		selectedAssignment := assignmentMap[selectedAssignmentOption]
 
 		// 3. Save Workspace Config
 		wcfg := &config.WorkspaceConfig{

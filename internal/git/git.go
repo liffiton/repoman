@@ -30,7 +30,8 @@ var (
 // errTimedOut indicates that a git command was killed for running too long.
 var errTimedOut = errors.New("timed out")
 
-// runGitCmd executes a git command with the given arguments and returns its output.
+// runGitCmd executes a git command with the given arguments and returns its stdout.
+// If the command fails, the error includes anything git wrote to stderr.
 // It enforces non-interactive behavior and strict host key checking.
 // The command is killed, and an error returned, if it runs longer than timeout.
 // The acceptNewHosts flag controls whether new host keys are accepted automatically.
@@ -38,7 +39,7 @@ var errTimedOut = errors.New("timed out")
 // Security: Uses exec.CommandContext which passes arguments directly to git without
 // shell interpretation, preventing shell injection attacks. GIT_SSH_COMMAND inherits
 // Git's trust model—the environment must be trusted, as with any Git operation.
-func runGitCmd(timeout time.Duration, acceptNewHosts bool, args ...string) (stdout, stderr string, err error) {
+func runGitCmd(timeout time.Duration, acceptNewHosts bool, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -69,7 +70,7 @@ func runGitCmd(timeout time.Duration, acceptNewHosts bool, args ...string) (stdo
 	var outBuf, errBuf strings.Builder
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
-	err = cmd.Run()
+	err := cmd.Run()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		// Git itself succeeded, but a child process still holds the output pipe open.
 		err = nil
@@ -77,32 +78,29 @@ func runGitCmd(timeout time.Duration, acceptNewHosts bool, args ...string) (stdo
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("%w after %s", errTimedOut, timeout)
 	}
-	return outBuf.String(), errBuf.String(), err
+	if stderr := strings.TrimSpace(errBuf.String()); err != nil && stderr != "" {
+		err = fmt.Errorf("%w\n%s", err, stderr)
+	}
+	return outBuf.String(), err
 }
 
 // runLocal runs a git command that does not contact the remote in the repository at path.
-// It returns only stdout, so that warnings cannot be mistaken for results.
 func runLocal(path string, args ...string) (string, error) {
-	stdout, _, err := runGitCmd(localTimeout, false, append([]string{"-C", path}, args...)...)
-	return stdout, err
+	return runGitCmd(localTimeout, false, append([]string{"-C", path}, args...)...)
 }
 
 // Sync ensures the repository at the given URL is present and up-to-date at the given path.
-// It uses the SSH URL by default unless useHTTP is true.
+// See Clone for the meaning of useHTTP.
 func Sync(url, path string, useHTTP bool) error {
-	if info, err := os.Stat(path); err == nil {
-		if !info.IsDir() {
-			return fmt.Errorf("path %s exists but is not a directory", path)
-		}
-		if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
-			return fmt.Errorf("path %s exists but is not a git repository", path)
-		}
-		return Pull(path)
-	} else if !os.IsNotExist(err) {
+	exists, err := checkRepo(path)
+	if err != nil {
 		return err
 	}
+	if exists {
+		return Pull(path)
+	}
 
-	err := Clone(url, path, useHTTP)
+	err = Clone(url, path, useHTTP)
 	if errors.Is(err, errTimedOut) {
 		// A killed clone can leave a partial repository behind, which the next sync
 		// would try to pull. After any other failure, git cleans up after itself, and
@@ -114,12 +112,29 @@ func Sync(url, path string, useHTTP bool) error {
 	return err
 }
 
+// checkRepo reports whether there is a repository at path. It returns an error if something
+// else is there; git itself would search the parent directories for a repository.
+func checkRepo(path string) (exists bool, err error) {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("path %s exists but is not a directory", path)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		return false, fmt.Errorf("path %s exists but is not a git repository", path)
+	}
+	return true, nil
+}
+
 // Clone clones a repository.
-// It uses the SSH URL by default unless useHTTP is true.
+// It converts an HTTP(S) URL to SSH unless useHTTP is true, in which case url is used as is.
 func Clone(url, path string, useHTTP bool) error {
-	if useHTTP {
-		url = ToHTTP(url)
-	} else {
+	if !useHTTP {
 		url = ToSSH(url)
 	}
 
@@ -129,9 +144,9 @@ func Clone(url, path string, useHTTP bool) error {
 
 	// Accept a new host key (only here on clone) to streamline if using this tool
 	// is the first time the user has connected to the Git/SSH host.
-	_, stderr, err := runGitCmd(cloneTimeout, true, "clone", url, path)
+	_, err := runGitCmd(cloneTimeout, true, "clone", url, path)
 	if err != nil {
-		return wrapGitError(err, stderr, "git clone")
+		return fmt.Errorf("git clone failed: %w", err)
 	}
 	return nil
 }
@@ -157,36 +172,18 @@ func ToSSH(url string) string {
 	return url
 }
 
-// ToHTTP converts an SSH git URL to an HTTPS git URL.
-// If the URL is already an HTTPS URL or not an SSH URL, it is returned unchanged.
-func ToHTTP(url string) string {
-	if strings.HasPrefix(url, "git@") {
-		u := strings.TrimPrefix(url, "git@")
-		u = strings.TrimSuffix(u, ".git")
-		parts := strings.SplitN(u, ":", 2)
-		if len(parts) == 2 {
-			return fmt.Sprintf("https://%s/%s", parts[0], parts[1])
-		}
-	} else if strings.HasPrefix(url, "ssh://git@") {
-		u := strings.TrimPrefix(url, "ssh://git@")
-		u = strings.TrimSuffix(u, ".git")
-		return "https://" + u
-	}
-	return url
-}
-
 // Pull pulls changes in an existing repository.
 func Pull(path string) error {
-	_, stderr, err := runGitCmd(pullTimeout, false, "-C", path, "pull")
+	_, err := runGitCmd(pullTimeout, false, "-C", path, "pull")
 	if err != nil {
 		// Pulling fails if the remote is still empty, but there is nothing to sync.
 		// Any other failure must be reported, even if the local repository is empty.
-		if strings.Contains(stderr, "no such ref was fetched") {
+		if strings.Contains(err.Error(), "no such ref was fetched") {
 			if count, _, countErr := commitSummary(path); countErr == nil && count == 0 {
 				return nil
 			}
 		}
-		return wrapGitError(err, stderr, "git pull")
+		return fmt.Errorf("git pull failed: %w", err)
 	}
 	return nil
 }
@@ -203,44 +200,9 @@ func validateURL(url string) error {
 
 // Fetch fetches from the remote.
 func Fetch(path string) error {
-	_, stderr, err := runGitCmd(fetchTimeout, false, "-C", path, "fetch")
+	_, err := runGitCmd(fetchTimeout, false, "-C", path, "fetch")
 	if err != nil {
-		return wrapGitError(err, stderr, "git fetch")
+		return fmt.Errorf("git fetch failed: %w", err)
 	}
 	return nil
-}
-
-func wrapGitError(err error, stderr, operation string) error {
-	errMsg := err.Error()
-
-	hint := ""
-
-	switch {
-	case strings.Contains(stderr, "Permission denied, please try again"),
-		strings.Contains(stderr, "Permission denied (publickey)"),
-		strings.Contains(stderr, "publickey"),
-		strings.Contains(errMsg, "exit status 255"):
-		hint = "SSH authentication failed. Ensure your SSH key is added to ssh-agent (ssh-add) and your public key is registered with the remote server."
-
-	case strings.Contains(stderr, "Authentication failed"),
-		strings.Contains(stderr, "401"),
-		strings.Contains(stderr, "403"),
-		strings.Contains(stderr, "Logon failed"):
-		hint = "HTTP authentication failed. Configure a Git credential helper or check your credentials."
-
-	case strings.Contains(stderr, "Connection refused"),
-		strings.Contains(stderr, "Connection timed out"):
-		hint = "Connection refused/timed out. The remote server may be down or unreachable."
-
-	case strings.Contains(stderr, "Host key verification failed"):
-		hint = "SSH host key verification failed. This is a security issue - investigate before proceeding."
-
-	case strings.Contains(stderr, "fatal: bad object") || strings.Contains(stderr, "fatal: remote error"):
-		hint = "Remote error - the repository may not exist or you may not have access."
-	}
-
-	if hint != "" {
-		return fmt.Errorf("%s failed: %w\n  hint: %s", operation, err, hint)
-	}
-	return fmt.Errorf("%s failed: %w", operation, err)
 }
