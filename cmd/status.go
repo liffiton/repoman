@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liffiton/repoman/internal/api"
 	"github.com/liffiton/repoman/internal/git"
 	"github.com/liffiton/repoman/internal/ui"
 	"github.com/pterm/pterm"
@@ -18,6 +19,9 @@ const (
 	sortByName = "name"
 	sortByDate = "date"
 )
+
+// statusConcurrency is the maximum number of repositories to check at once.
+const statusConcurrency = 20
 
 var (
 	noFetch    bool
@@ -51,18 +55,9 @@ var statusCmd = &cobra.Command{
 
 		bar, _ := ui.Progressbar.WithTotal(len(ctx.Repos)).WithTitle("Checking status").Start()
 
-		manager := git.NewManager(20)
-		var gitRepos []git.RepoInfo
-		for _, r := range ctx.Repos {
-			gitRepos = append(gitRepos, git.RepoInfo{
-				Name: r.Name,
-				Path: r.Name,
-			})
-		}
-
-		repoStatuses := manager.StatusAllCtx(cmd.Context(), gitRepos, !noFetch, func() {
-			bar.Increment()
-		})
+		repoStatuses := mapConcurrent(statusConcurrency, ctx.Repos, func(r api.Repo) git.RepoStatus {
+			return git.GetRepoStatus(r.Name, r.Name, !noFetch)
+		}, func() { bar.Increment() })
 
 		sortRepoStatuses(repoStatuses, statusSort)
 
@@ -139,7 +134,7 @@ func sortRepoStatuses(statuses []git.RepoStatus, sortBy string) {
 }
 
 func isBadStatus(status *git.RepoStatus) bool {
-	return status.Status == git.StatusMissing || status.Status == git.StatusError || status.Error != nil
+	return status.Status == git.StatusMissing || status.Error != nil
 }
 
 func dimPlaceholder(width ...int) string {
@@ -151,13 +146,10 @@ func dimPlaceholder(width ...int) string {
 }
 
 func colorStatus(status string) string {
-	if status == "Clean" {
+	if status == git.StatusClean {
 		return pterm.Green(status)
 	}
-	if strings.HasPrefix(status, "Error: ") {
-		return pterm.Red(status)
-	}
-	if status == "Missing" {
+	if status == git.StatusMissing {
 		return pterm.Red(status)
 	}
 	if strings.Contains(status, "modified") {
@@ -167,14 +159,8 @@ func colorStatus(status string) string {
 }
 
 func colorSyncState(state string) string {
-	if state == "Synced" {
+	if state == git.StateSynced {
 		return pterm.Green(state)
-	}
-	if strings.Contains(state, "Error") {
-		return pterm.Red(state)
-	}
-	if strings.Contains(state, "Stale") || state == "Unknown" || state == "No Upstream" {
-		return pterm.Yellow(state)
 	}
 	if strings.HasPrefix(state, "Behind") {
 		return pterm.Red(state)
@@ -185,7 +171,7 @@ func colorSyncState(state string) string {
 	if strings.HasPrefix(state, "Diverged") {
 		return pterm.Magenta(state)
 	}
-	if state == "" || state == "-" {
+	if state == "" {
 		return dimPlaceholder()
 	}
 	return state

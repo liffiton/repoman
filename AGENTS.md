@@ -52,7 +52,7 @@ Repoman uses standard Go toolchain commands for quality assurance.
 - `main.go`: Root entry point that calls `cmd.Execute()`.
 - `cmd/`: CLI command implementations using `cobra`. Root command is in `root.go`; subcommands include `init.go`, `auth.go`, `sync.go`, `status.go`, and `update.go`. Shared utilities are in `util.go`.
 - `internal/api`: Client logic for the web application interface (`client.go`).
-- `internal/git`: Wrappers for git operations (`git.go`) and concurrent management (`manager.go`).
+- `internal/git`: Wrappers for git operations (`git.go`) and per-repository status checks (`status.go`). Each function handles a single repository; `mapConcurrent` in `cmd/util.go` runs them in parallel.
 - `internal/config`: Configuration management (`config.go`) for user settings and workspace state.
 - `internal/update`: Self-update logic using GitHub Releases.
 - `internal/ui`: Terminal UI helpers using `pterm` for progress bars, styled text, and interactive prompts.
@@ -69,6 +69,7 @@ Repoman uses standard Go toolchain commands for quality assurance.
 
 ### Git Operations
 - Use `git` commands via `os/exec` for maximum compatibility and performance.  If deeper inspection is needed, ask about potentially adding a library like `go-git`.
+- Run every git command through `runGitCmd` in `internal/git`, which enforces a timeout.
 - Efficiently update repos by using goroutines for concurrent pulls/clones, but limit concurrency to avoid overwhelming the system.
 
 ## 4. Documentation

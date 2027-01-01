@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,15 +13,38 @@ import (
 	"time"
 )
 
+const (
+	pullTimeout  = 30 * time.Minute // long enough for large repositories on slow links
+	fetchTimeout = 2 * time.Minute
+	localTimeout = 1 * time.Minute // commands that do not contact the remote
+)
+
+// These are variables so that tests can shorten them.
+var (
+	cloneTimeout = 30 * time.Minute
+
+	// outputWaitDelay bounds how long to wait for output after a git command exits or is
+	// killed, as its child processes (e.g., ssh) can outlive it and hold the output pipe open.
+	outputWaitDelay = 5 * time.Second
+)
+
+// errTimedOut indicates that a git command was killed for running too long.
+var errTimedOut = errors.New("timed out")
+
 // runGitCmd executes a git command with the given arguments.
 // It enforces non-interactive behavior and strict host key checking.
+// The command is killed, and an error returned, if it runs longer than timeout.
 // The acceptNewHosts flag controls whether new host keys are accepted automatically.
 //
 // Security: Uses exec.CommandContext which passes arguments directly to git without
 // shell interpretation, preventing shell injection attacks. GIT_SSH_COMMAND inherits
 // Git's trust model—the environment must be trusted, as with any Git operation.
-func runGitCmd(ctx context.Context, acceptNewHosts bool, args ...string) ([]byte, error) {
+func runGitCmd(timeout time.Duration, acceptNewHosts bool, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
 	cmd := exec.CommandContext(ctx, "git", args...) //#nosec G204
+	cmd.WaitDelay = outputWaitDelay
 
 	strictHostKeyChecking := "yes"
 	if acceptNewHosts {
@@ -39,29 +63,29 @@ func runGitCmd(ctx context.Context, acceptNewHosts bool, args ...string) ([]byte
 	}
 
 	cmd.Env = append(os.Environ(),
+		"LC_ALL=C", // we match on git's messages, so they must not be translated
 		"GIT_TERMINAL_PROMPT=0",
 		fmt.Sprintf("GIT_SSH_COMMAND=%s", sshCommand))
 
-	return cmd.CombinedOutput()
+	output, err := cmd.CombinedOutput()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// Git itself succeeded, but a child process still holds the output pipe open.
+		return output, nil
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("%w after %s", errTimedOut, timeout)
+	}
+	return output, err
 }
 
-const (
-	defaultCloneTimeout = 5 * time.Minute
-	defaultPullTimeout  = 2 * time.Minute
-)
+// runLocal runs a git command that does not contact the remote in the repository at path.
+func runLocal(path string, args ...string) ([]byte, error) {
+	return runGitCmd(localTimeout, false, append([]string{"-C", path}, args...)...)
+}
 
 // Sync ensures the repository at the given URL is present and up-to-date at the given path.
 // It uses the SSH URL by default unless useHTTP is true.
 func Sync(url, path string, useHTTP bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultCloneTimeout)
-	defer cancel()
-	return SyncCtx(ctx, url, path, useHTTP)
-}
-
-// SyncCtx ensures the repository at the given URL is present and up-to-date at the given path.
-// It uses the SSH URL by default unless useHTTP is true.
-// Uses the provided context for timeout/cancellation control.
-func SyncCtx(ctx context.Context, url, path string, useHTTP bool) error {
 	if info, err := os.Stat(path); err == nil {
 		if !info.IsDir() {
 			return fmt.Errorf("path %s exists but is not a directory", path)
@@ -69,26 +93,26 @@ func SyncCtx(ctx context.Context, url, path string, useHTTP bool) error {
 		if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
 			return fmt.Errorf("path %s exists but is not a git repository", path)
 		}
-		return PullCtx(ctx, path)
+		return Pull(path)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 
-	return CloneCtx(ctx, url, path, useHTTP)
+	err := Clone(url, path, useHTTP)
+	if errors.Is(err, errTimedOut) {
+		// A killed clone can leave a partial repository behind, which the next sync
+		// would try to pull. After any other failure, git cleans up after itself, and
+		// whatever is at path may be worth keeping (e.g., if only the checkout failed).
+		if rmErr := os.RemoveAll(path); rmErr != nil {
+			return fmt.Errorf("%w (and failed to remove partial clone: %w)", err, rmErr)
+		}
+	}
+	return err
 }
 
 // Clone clones a repository.
 // It uses the SSH URL by default unless useHTTP is true.
 func Clone(url, path string, useHTTP bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultCloneTimeout)
-	defer cancel()
-	return CloneCtx(ctx, url, path, useHTTP)
-}
-
-// CloneCtx clones a repository.
-// It uses the SSH URL by default unless useHTTP is true.
-// Uses the provided context for timeout/cancellation control.
-func CloneCtx(ctx context.Context, url, path string, useHTTP bool) error {
 	if useHTTP {
 		url = ToHTTP(url)
 	} else {
@@ -101,7 +125,7 @@ func CloneCtx(ctx context.Context, url, path string, useHTTP bool) error {
 
 	// Accept a new host key (only here on clone) to streamline if using this tool
 	// is the first time the user has connected to the Git/SSH host.
-	output, err := runGitCmd(ctx, true, "clone", url, path)
+	output, err := runGitCmd(cloneTimeout, true, "clone", url, path)
 	if err != nil {
 		return wrapGitError(err, output, "git clone")
 	}
@@ -149,20 +173,14 @@ func ToHTTP(url string) string {
 
 // Pull pulls changes in an existing repository.
 func Pull(path string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultPullTimeout)
-	defer cancel()
-	return PullCtx(ctx, path)
-}
-
-// PullCtx pulls changes in an existing repository.
-// Uses the provided context for timeout/cancellation control.
-func PullCtx(ctx context.Context, path string) error {
-	output, err := runGitCmd(ctx, false, "-C", path, "pull")
+	output, err := runGitCmd(pullTimeout, false, "-C", path, "pull")
 	if err != nil {
-		// Check if the error is due to an empty repository
-		count, countErr := GetCommitCountCtx(ctx, path)
-		if countErr == nil && count == 0 {
-			return nil
+		// Pulling fails if the remote is still empty, but there is nothing to sync.
+		// Any other failure must be reported, even if the local repository is empty.
+		if strings.Contains(string(output), "no such ref was fetched") {
+			if count, countErr := GetCommitCount(path); countErr == nil && count == 0 {
+				return nil
+			}
 		}
 		return wrapGitError(err, output, "git pull")
 	}
@@ -179,50 +197,22 @@ func validateURL(url string) error {
 	return nil
 }
 
-// GetStatus returns the current branch and a summary of the status.
-func GetStatus(path string) (branch, summary string, err error) {
-	return GetStatusCtx(context.Background(), path)
-}
-
-// GetStatusCtx returns the current branch and a summary of the status.
-// Uses the provided context for timeout/cancellation control.
-func GetStatusCtx(ctx context.Context, path string) (branch, summary string, err error) {
-	branch = GetBranchCtx(ctx, path)
-
-	// Check if the repository is empty
-	count, err := GetCommitCountCtx(ctx, path)
+// GetStatus returns a summary of the working tree status.
+func GetStatus(path string) (string, error) {
+	out, err := runLocal(path, "status", "--short")
 	if err != nil {
-		return branch, "", fmt.Errorf("failed to get commit count: %w", err)
+		return "", fmt.Errorf("failed to get status: %w", err)
 	}
-	if count == 0 {
-		return branch, "Empty repo.", nil
-	}
-
-	// Get status summary
-	out, err := runGitCmd(ctx, false, "-C", path, "status", "--short")
-	if err != nil {
-		return branch, "", fmt.Errorf("failed to get status: %w", err)
-	}
-
 	if len(out) == 0 {
-		summary = "Clean"
-	} else {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		summary = fmt.Sprintf("%d files modified", len(lines))
+		return StatusClean, nil
 	}
-
-	return branch, summary, nil
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return fmt.Sprintf("%d files modified", len(lines)), nil
 }
 
 // GetCommitCount returns the number of commits in the repository.
 func GetCommitCount(path string) (int, error) {
-	return GetCommitCountCtx(context.Background(), path)
-}
-
-// GetCommitCountCtx returns the number of commits in the repository.
-// Uses the provided context for timeout/cancellation control.
-func GetCommitCountCtx(ctx context.Context, path string) (int, error) {
-	out, err := runGitCmd(ctx, false, "-C", path, "rev-list", "--all", "--count")
+	out, err := runLocal(path, "rev-list", "--all", "--count")
 	if err != nil {
 		return 0, err
 	}
@@ -237,21 +227,14 @@ func GetCommitCountCtx(ctx context.Context, path string) (int, error) {
 // GetBranch returns the name of the current branch.
 // It is more robust than 'git rev-parse --abbrev-ref HEAD' as it works on empty repositories.
 func GetBranch(path string) string {
-	return GetBranchCtx(context.Background(), path)
-}
-
-// GetBranchCtx returns the name of the current branch.
-// It is more robust than 'git rev-parse --abbrev-ref HEAD' as it works on empty repositories.
-// Uses the provided context for timeout/cancellation control.
-func GetBranchCtx(ctx context.Context, path string) string {
 	// Try symbolic-ref first (works on empty repos)
-	out, err := runGitCmd(ctx, false, "-C", path, "symbolic-ref", "--short", "HEAD")
+	out, err := runLocal(path, "symbolic-ref", "--short", "HEAD")
 	if err == nil {
 		return strings.TrimSpace(string(out))
 	}
 
 	// Fallback to rev-parse for detached HEAD
-	out, err = runGitCmd(ctx, false, "-C", path, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err = runLocal(path, "rev-parse", "--abbrev-ref", "HEAD")
 	if err == nil {
 		return strings.TrimSpace(string(out))
 	}
@@ -261,15 +244,7 @@ func GetBranchCtx(ctx context.Context, path string) string {
 
 // Fetch fetches from the remote.
 func Fetch(path string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultPullTimeout)
-	defer cancel()
-	return FetchCtx(ctx, path)
-}
-
-// FetchCtx fetches from the remote.
-// Uses the provided context for timeout/cancellation control.
-func FetchCtx(ctx context.Context, path string) error {
-	output, err := runGitCmd(ctx, false, "-C", path, "fetch")
+	output, err := runGitCmd(fetchTimeout, false, "-C", path, "fetch")
 	if err != nil {
 		return wrapGitError(err, output, "git fetch")
 	}
@@ -277,37 +252,23 @@ func FetchCtx(ctx context.Context, path string) error {
 }
 
 // GetSyncState returns whether the local repo is ahead, behind, or even with the remote.
+// The repository must have at least one commit.
 func GetSyncState(path string) (string, error) {
-	return GetSyncStateCtx(context.Background(), path)
-}
-
-// GetSyncStateCtx returns whether the local repo is ahead, behind, or even with the remote.
-// Uses the provided context for timeout/cancellation control.
-func GetSyncStateCtx(ctx context.Context, path string) (string, error) {
-	// If the repository is empty, sync state doesn't really apply in the same way
-	count, err := GetCommitCountCtx(ctx, path)
+	out, err := runLocal(path, "rev-list", "--left-right", "--count", "HEAD...@{u}")
 	if err != nil {
-		return "Unknown", err
-	}
-	if count == 0 {
-		return "-", nil
-	}
-
-	out, err := runGitCmd(ctx, false, "-C", path, "rev-list", "--left-right", "--count", "HEAD...@{u}")
-	if err != nil {
-		return "Unknown", fmt.Errorf("failed to get sync state: %w", err)
+		return "", fmt.Errorf("failed to get sync state: %w", err)
 	}
 
 	parts := strings.Fields(string(out))
 	if len(parts) != 2 {
-		return "Unknown", fmt.Errorf("unexpected output from rev-list: %s", string(out))
+		return "", fmt.Errorf("unexpected output from rev-list: %s", string(out))
 	}
 
 	ahead := parts[0]
 	behind := parts[1]
 
 	if ahead == "0" && behind == "0" {
-		return "Synced", nil
+		return StateSynced, nil
 	}
 	if ahead != "0" && behind != "0" {
 		return fmt.Sprintf("Diverged (+%s, -%s)", ahead, behind), nil
@@ -321,23 +282,12 @@ func GetSyncStateCtx(ctx context.Context, path string) (string, error) {
 // GetLastCommitTime returns the time of the most recent commit in the repository (across all branches).
 // If the repository has no commits, it returns a zero time and no error.
 func GetLastCommitTime(path string) (time.Time, error) {
-	return GetLastCommitTimeCtx(context.Background(), path)
-}
-
-// GetLastCommitTimeCtx returns the time of the most recent commit in the repository (across all branches).
-// If the repository has no commits, it returns a zero time and no error.
-// Uses the provided context for timeout/cancellation control.
-func GetLastCommitTimeCtx(ctx context.Context, path string) (time.Time, error) {
-	out, err := runGitCmd(ctx, false, "-C", path, "log", "-1", "--format=%at", "--all")
+	out, err := runLocal(path, "log", "-1", "--format=%at", "--all")
 	if err != nil {
-		// If it's an empty repo or some other error, check if it's actually empty
-		if count, countErr := GetCommitCountCtx(ctx, path); countErr == nil && count == 0 {
-			return time.Time{}, nil
-		}
 		return time.Time{}, err
 	}
 	s := strings.TrimSpace(string(out))
-	if s == "" {
+	if s == "" { // no commits
 		return time.Time{}, nil
 	}
 	sec, err := strconv.ParseInt(s, 10, 64)

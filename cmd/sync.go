@@ -3,11 +3,15 @@ package cmd
 import (
 	"fmt"
 
+	"github.com/liffiton/repoman/internal/api"
 	"github.com/liffiton/repoman/internal/git"
 	"github.com/liffiton/repoman/internal/ui"
 	"github.com/pterm/pterm"
 	"github.com/spf13/cobra"
 )
+
+// syncConcurrency is the maximum number of repositories to clone or pull at once.
+const syncConcurrency = 6
 
 var useHTTP bool
 
@@ -38,20 +42,10 @@ var syncCmd = &cobra.Command{
 
 		bar, _ := ui.Progressbar.WithTotal(len(ctx.Repos)).Start()
 
-		manager := git.NewManager(6)
-		var gitRepos []git.RepoInfo
-		for _, r := range ctx.Repos {
-			gitRepos = append(gitRepos, git.RepoInfo{
-				Name:    r.Name,
-				URL:     r.URL,
-				Path:    r.Name, // Clone into current directory using the repo name
-				UseHTTP: useHTTP,
-			})
-		}
-
-		errs := manager.SyncAllCtx(cmd.Context(), gitRepos, func() {
-			bar.Increment()
-		})
+		// Clone into the workspace root (the current directory) using the repo name.
+		errs := mapConcurrent(syncConcurrency, ctx.Repos, func(r api.Repo) error {
+			return git.Sync(r.URL, r.Name, useHTTP)
+		}, func() { bar.Increment() })
 
 		fmt.Println() // New line after progress bar
 

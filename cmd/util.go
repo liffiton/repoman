@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/liffiton/repoman/internal/api"
 	"github.com/liffiton/repoman/internal/config"
@@ -62,4 +63,26 @@ func loadWorkspaceContext() (*workspaceContext, error) {
 		Repos:   repos,
 		OrigDir: origDir,
 	}, nil
+}
+
+// mapConcurrent applies fn to each item, running at most limit calls at a time, and
+// returns the results in the order of items. It calls progress after each item is
+// done; calls to progress never overlap.
+func mapConcurrent[T, R any](limit int, items []T, fn func(T) R, progress func()) []R {
+	results := make([]R, len(items))
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for i, item := range items {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			results[i] = fn(item)
+			mu.Lock()
+			defer mu.Unlock()
+			progress()
+		})
+	}
+	wg.Wait()
+	return results
 }

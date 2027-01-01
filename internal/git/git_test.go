@@ -1,42 +1,66 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
-func TestSync(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "repoman-git-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
+// runGit runs a git command in dir, failing the test if it fails.
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git command failed: %v (output: %s)", err, string(output))
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+}
 
-	// Create a source repo
-	srcRepo := filepath.Join(tmpDir, "src")
-	if err := os.MkdirAll(srcRepo, 0o750); err != nil {
-		t.Fatalf("failed to create src repo dir: %v", err)
+// initRepo creates an empty repository at path.
+func initRepo(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatalf("failed to create repo dir: %v", err)
 	}
+	runGit(t, path, "init", "-b", "main")
+	runGit(t, path, "config", "user.email", "test@example.com")
+	runGit(t, path, "config", "user.name", "Test User")
+}
 
-	runGit := func(dir string, args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git command failed: %v (output: %s)", err, string(output))
-		}
-	}
-
-	runGit(srcRepo, "init", "-b", "main")
-	runGit(srcRepo, "config", "user.email", "test@example.com")
-	runGit(srcRepo, "config", "user.name", "Test User")
-	if err := os.WriteFile(filepath.Join(srcRepo, "test.txt"), []byte("hello"), 0o600); err != nil {
+// commitFile writes a file in the repository at path and commits it.
+func commitFile(t *testing.T, path, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(path, name), []byte(content), 0o600); err != nil {
 		t.Fatalf("failed to write file: %v", err)
 	}
-	runGit(srcRepo, "add", "test.txt")
-	runGit(srcRepo, "commit", "-m", "initial commit")
+	runGit(t, path, "add", name)
+	runGit(t, path, "commit", "-m", "add "+name)
+}
+
+// newSourceRepo creates a repository with one commit and returns its path.
+func newSourceRepo(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "src")
+	initRepo(t, path)
+	commitFile(t, path, "test.txt", "hello")
+	return path
+}
+
+// shorten sets a timeout variable for the duration of the test.
+func shorten(t *testing.T, timeout *time.Duration, d time.Duration) {
+	t.Helper()
+	orig := *timeout
+	*timeout = d
+	t.Cleanup(func() { *timeout = orig })
+}
+
+func TestSync(t *testing.T) {
+	tmpDir := t.TempDir()
+	srcRepo := newSourceRepo(t)
 
 	destRepo := filepath.Join(tmpDir, "dest")
 
@@ -50,11 +74,7 @@ func TestSync(t *testing.T) {
 	}
 
 	// Second Sync (Pull)
-	if err := os.WriteFile(filepath.Join(srcRepo, "test2.txt"), []byte("world"), 0o600); err != nil {
-		t.Fatalf("failed to write second file: %v", err)
-	}
-	runGit(srcRepo, "add", "test2.txt")
-	runGit(srcRepo, "commit", "-m", "second commit")
+	commitFile(t, srcRepo, "test2.txt", "world")
 
 	if err := Sync(srcRepo, destRepo, false); err != nil {
 		t.Fatalf("Second Sync (Pull) failed: %v", err)
@@ -124,28 +144,8 @@ func TestURLConversion(t *testing.T) {
 }
 
 func TestGetLastCommitTime(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "repoman-git-lastcommit-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	repoPath := filepath.Join(tmpDir, "repo")
-	if err := os.MkdirAll(repoPath, 0o750); err != nil {
-		t.Fatalf("failed to create repo dir: %v", err)
-	}
-
-	runGit := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoPath
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git command failed: %v (output: %s)", err, string(output))
-		}
-	}
-
-	runGit("init", "-b", "main")
-	runGit("config", "user.email", "test@example.com")
-	runGit("config", "user.name", "Test User")
+	repoPath := filepath.Join(t.TempDir(), "repo")
+	initRepo(t, repoPath)
 
 	// Test empty repo
 	commitTime, err := GetLastCommitTime(repoPath)
@@ -156,14 +156,8 @@ func TestGetLastCommitTime(t *testing.T) {
 		t.Errorf("expected zero time for empty repository, got %v", commitTime)
 	}
 
-	// Create a commit
-	if err := os.WriteFile(filepath.Join(repoPath, "test.txt"), []byte("hello"), 0o600); err != nil {
-		t.Fatalf("failed to write file: %v", err)
-	}
-	runGit("add", "test.txt")
-
 	now := time.Now().Unix()
-	runGit("commit", "-m", "initial commit")
+	commitFile(t, repoPath, "test.txt", "hello")
 
 	commitTime, err = GetLastCommitTime(repoPath)
 	if err != nil {
@@ -176,31 +170,108 @@ func TestGetLastCommitTime(t *testing.T) {
 }
 
 func TestPullEmptyRepo(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "repoman-git-pull-empty-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
+	tmpDir := t.TempDir()
+	remote := filepath.Join(tmpDir, "remote.git")
 	repoPath := filepath.Join(tmpDir, "repo")
-	if err := os.MkdirAll(repoPath, 0o750); err != nil {
-		t.Fatalf("failed to create repo dir: %v", err)
+
+	runGit(t, tmpDir, "init", "--bare", "-b", "main", remote)
+	if err := Clone(remote, repoPath, false); err != nil {
+		t.Fatalf("failed to clone empty repository: %v", err)
 	}
 
-	runGit := func(args ...string) {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repoPath
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git command failed: %v (output: %s)", err, string(output))
-		}
-	}
-
-	runGit("init", "-b", "main")
-	runGit("config", "user.email", "test@example.com")
-	runGit("config", "user.name", "Test User")
-
-	// Pull on empty repo should not error
+	// Pulling from a remote that is still empty should not error
 	if err := Pull(repoPath); err != nil {
 		t.Errorf("expected no error for pull on empty repository, got %v", err)
+	}
+
+	// Other failures should be reported even though the local repository is empty
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatalf("failed to remove remote: %v", err)
+	}
+	if err := Pull(repoPath); err == nil {
+		t.Error("expected an error for pull from a missing remote, got nil")
+	}
+}
+
+// fakeGit puts a shell script named "git" at the front of PATH.
+func fakeGit(t *testing.T, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX shell")
+	}
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatalf("failed to write fake git: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestSyncRemovesPartialClone(t *testing.T) {
+	// Called as: git clone <url> <path>
+	fakeGit(t, "mkdir -p \"$3/.git\"\nexec sleep 30\n")
+	shorten(t, &cloneTimeout, time.Second)
+
+	dest := filepath.Join(t.TempDir(), "dest")
+	if err := Sync("https://example.com/user/repo", dest, true); err == nil {
+		t.Fatal("expected an error from a timed-out clone, got nil")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Errorf("expected partial clone to be removed, stat returned: %v", err)
+	}
+}
+
+func TestSyncKeepsRepoAfterFailedCheckout(t *testing.T) {
+	// Git keeps the repository if the clone succeeded but the checkout failed.
+	fakeGit(t, "mkdir -p \"$3/.git\"\nexit 128\n")
+
+	dest := filepath.Join(t.TempDir(), "dest")
+	if err := Sync("https://example.com/user/repo", dest, true); err == nil {
+		t.Fatal("expected an error from a failed clone, got nil")
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
+		t.Errorf("expected repository to be kept: %v", err)
+	}
+}
+
+func TestSyncKeepsDanglingSymlink(t *testing.T) {
+	tmpDir := t.TempDir()
+	srcRepo := newSourceRepo(t)
+
+	dest := filepath.Join(tmpDir, "dest")
+	if err := os.Symlink(filepath.Join(tmpDir, "missing", "repo"), dest); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	if err := Sync(srcRepo, dest, false); err == nil {
+		t.Error("expected an error for a dangling symlink, got nil")
+	}
+	if _, err := os.Lstat(dest); err != nil {
+		t.Errorf("expected symlink to be kept: %v", err)
+	}
+}
+
+func TestRunGitCmdLingeringChild(t *testing.T) {
+	// The background process holds the output pipe open after git exits.
+	fakeGit(t, "sleep 2 &\necho ok\n")
+	shorten(t, &outputWaitDelay, 100*time.Millisecond)
+
+	output, err := runGitCmd(time.Minute, false, "fetch")
+	if err != nil {
+		t.Errorf("expected success, got %v", err)
+	}
+	if string(output) != "ok\n" {
+		t.Errorf("unexpected output: %q", output)
+	}
+}
+
+func TestRunGitCmdTimeout(t *testing.T) {
+	fakeGit(t, "exec sleep 30\n")
+
+	start := time.Now()
+	_, err := runGitCmd(100*time.Millisecond, false, "fetch")
+	if !errors.Is(err, errTimedOut) {
+		t.Errorf("expected a timeout error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("command was not stopped promptly: took %s", elapsed)
 	}
 }

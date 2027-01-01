@@ -72,7 +72,7 @@ golangci-lint run
 - `cmd/`: CLI command package (using Cobra).
 - `internal/api/`: Client for the Repoman web application.
 - `internal/config/`: Configuration management (user settings and workspace state).
-- `internal/git/`: Git operation wrappers and concurrent management.
+- `internal/git/`: Git operation wrappers and per-repository status checks.
 - `internal/ui/`: Terminal UI helpers and styles.
 - `internal/update/`: Self-update logic.
 

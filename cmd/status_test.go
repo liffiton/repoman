@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestSortRepoStatusesByDateKeepsBadReposLast(t *testing.T) {
 	statuses := []git.RepoStatus{
 		{Name: "Missing", Status: git.StatusMissing},
 		{Name: "Older", LastCommit: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-		{Name: "Error", Status: git.StatusError},
+		{Name: "Error", Error: errors.New("failed")},
 		{Name: "Newer", LastCommit: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
 	}
 
